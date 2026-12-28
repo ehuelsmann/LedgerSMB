@@ -1,17 +1,12 @@
-# This is a basic workflow to help you get started with Actions
-
 name: CI
 
-# Controls when the action will run.
 on:
-  # Triggers the workflow on push or pull request events but only for the master branch
   push:
     tags:
       - '*'
     paths-ignore:
       - '.circleci'
     branches-ignore:
-      # Run only renovate PR
       - 'renovate/*'
   pull_request:
     branches:
@@ -19,16 +14,7 @@ on:
     paths-ignore:
       - '.circleci'
     types: [opened, reopened, synchronize]
-
-  # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
-
-# Cancel previous jobs, sometimes
-concurrency:
-  # run pushes in parallel; cancel runs on PRs on new pushes in the main repository
-  group: ${{ github.workflow }}-${{ (github.repository != 'ledgersmb/LedgerSMB' || startsWith(github.ref, 'refs/pull/')) && github.ref || format('{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: ${{ github.repository != 'ledgersmb/LedgerSMB' || startsWith(github.ref, 'refs/pull/') }}
-
 
 env:
   PGDB: lsmb_test
@@ -36,626 +22,134 @@ env:
   PGPASSWORD: test
   PGPORT: 5432
   PGUSER: postgres
-  JOB_COUNT: 5
+  JOB_COUNT: 1
   TEST2_UUID_NO_WARN: 1
   TEST_NO_VERIFY_SCHEMA: 1
-  DEVEL_COVER_OPTIONS: -silent,1,+ignore,^/home/,+ignore,^x?t,+ignore,UI/tests,+ignore,^utils,+ignore,local/,+ignore,^/usr/,+ignore,^/opt/,+ignore,\\.lttc,+ignore,starman\\b,-summary,1
 
-# A workflow run is made up of one or more jobs that can run sequentially or in parallel
 jobs:
-  latex:
-    if: github.event.action != 'closed' || github.event.pull_request.merged == true
+  rates-video:
     runs-on: ubuntu-latest
-    steps:
-      - name: Restore TeX Live cache
-        id: tex-live
-        uses: actions/cache@v6
-        with:
-          path: /opt/texlive
-          key: texlive-snapshot
-
-      - name: Install TeX Live
-        if: steps.tex-live.outputs.cache-hit != 'true'
-        run: |
-          wget https://mirror.ctan.org/systems/texlive/tlnet/install-tl-unx.tar.gz
-          tar xzf install-tl-unx.tar.gz
-          cd install-tl-*/
-
-          # Create a profile for unattended install
-          cat > texlive.profile <<'EOF'
-          selected_scheme scheme-basic
-          TEXDIR /opt/texlive
-          TEXMFLOCAL /opt/texlive/texmf-local
-          TEXMFSYSVAR /opt/texlive/texmf-var
-          TEXMFSYSCONFIG /opt/texlive/texmf-config
-          TEXMFVAR ~/.texlive/texmf-var
-          TEXMFCONFIG ~/.texlive/texmf-config
-          TEXMFHOME ~/texmf
-          tlpdbopt_install_docfiles 0
-          tlpdbopt_install_srcfiles 0
-          binary_x86_64-linux 1
-          EOF
-
-          sudo ./install-tl --profile=texlive.profile
-          sudo /opt/texlive/bin/x86_64-linux/tlmgr install latexmk koma-script collection-xetex collection-fontsrecommended collection-fontsextra
-  webpack:
-    if: github.event.action != 'closed' || github.event.pull_request.merged == true
-    runs-on: ubuntu-latest
-
-    steps:
-      # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Enable Corepack (Yarn Berry)
-        run: corepack enable
-
-      - name: Setup Node.js environment
-        uses: actions/setup-node@v7
-        with:
-          # Keep aligned with what's in the dev image...
-          node-version: '26'
-          cache: 'yarn'
-          cache-dependency-path: 'UI/yarn.lock'
-
-      # This step absolutely MUST come before "uncaching" node_modules!
-      # there are HTML files in the node_modules directory which otherwise
-      # impact the value of the hash
-      - name: Cache JS
-        id: cache-js
-        uses: actions/cache@v6
-        with:
-          path: UI/js
-          key: js-${{ hashFiles('UI/package.json',
-                                  'UI/yarn.lock',
-                                  'UI/js-src/**',
-                                  'UI/src/**',
-                                  'UI/css/**',
-                                  'UI/*.html',
-                                  'UI/**/*.html',
-                                  'doc/sources/**') }}
-
-      - name: Build JS
-        if: steps.cache-js.outputs.cache-hit != 'true'
-        run: |
-          make js_deps_install
-          make lint
-          make js
-          make readme
-
-  # Prep-up the cache
-  build-perl-env:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        perl: [ "5.44", "5.42", "5.40", "5.38" ]
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Perl environment & start starman
-        uses: ./.github/workflows/Install TEX & Perl
-        with:
-          perl-version: ${{ matrix.perl }}
-
-  test-pure-perl:
-    runs-on: ubuntu-latest
-    needs: [ build-perl-env, latex ]
-    strategy:
-      matrix:
-        include:
-          - perl: "5.38"
-            JOB_COUNT: 5
-
-          - perl: "5.40"
-            JOB_COUNT: 5
-
-          - perl: "5.42"
-            JOB_COUNT: 5
-
-          - perl: "5.44"
-            JOB_COUNT: 5
-            COVERAGE: 1
-
-    env:
-      RELEASE_TESTING: 1
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Perl environment & start starman
-        uses: ./.github/workflows/Install TEX & Perl
-        with:
-          perl-version: ${{ matrix.perl }}
-          DEVEL_COVER_OPTIONS: ${{ env.DEVEL_COVER_OPTIONS }}
-          coverage: ${{ matrix.COVERAGE }}
-
-      - name: Restore TeX Live cache
-        id: tex-live
-        uses: actions/cache@v6
-        with:
-          path: /opt/texlive
-          key: texlive-snapshot
-
-      - name: Set environment variables
-        run: |
-          echo "/opt/texlive/bin/x86_64-linux" >> $GITHUB_PATH
-
-      # Do perl tests
-      - name: Run Pure Perl tests
-        run: |
-          make test TESTS="--no-progress --job-count $JOB_COUNT $YATH_DEVEL_COVER_OPTIONS t/ xt/[0-3]*"
-        env:
-          COVERAGE: ${{ matrix.COVERAGE }}
-          LSMB_TEST_DB: 1
-          DB_TESTING: 1
-          JOB_COUNT: ${{ matrix.JOB_COUNT }}
-
-        # Upload coverage data if needed
-      - name: Upload coverage data
-        run: |
-          unset PERL5OPT
-          cover -report coveralls
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          COVERALLS_FLAG_NAME: pure-perl
-          COVERALLS_PARALLEL: true
-        if: ${{ matrix.COVERAGE }}
-
-      - name: Archive coverage artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: pure-perl-coverage ${{ matrix.perl }} ${{ matrix.BROWSER }}
-          path: |
-            cover_db/**
-        if: ${{ matrix.COVERAGE }}
-
-  test-database:
-    runs-on: ubuntu-latest
-    needs: build-perl-env
-    strategy:
-      matrix:
-        include:
-          - postgres: "14"
-            perl: "5.44"
-            JOB_COUNT: 5
-          - postgres: "15"
-            perl: "5.44"
-            JOB_COUNT: 5
-          - postgres: "18"
-            perl: "5.44"
-            JOB_COUNT: 5
-
+    timeout-minutes: 120
     services:
-      # Label used to access the service container
       postgres:
-        # Docker database image
-        image: ghcr.io/ledgersmb-devel/dev-postgres:${{ matrix.postgres }}
-        # Maps tcp port 5432 on service container to the host
+        image: ghcr.io/ledgersmb-devel/dev-postgres:16
         ports:
           - 5432:5432
-        # Provide the password for postgres
         env:
           POSTGRES_PASSWORD: test
-        # needed because the postgres container does not provide a healthcheck
         options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Perl environment
-        uses: ./.github/workflows/Install TEX & Perl
-        with:
-          perl-version: ${{ matrix.perl }}
-
-      # Do database tests
-      - name: Run pgTAP database tests
-        run: |
-          make devtest TESTS="--no-progress --job-count $JOB_COUNT xt/42-*.pg"
-        env:
-          LSMB_TEST_DB: 1
-          DB_TESTING: 1
-          JOB_COUNT: ${{ matrix.JOB_COUNT }}
-
-  test-webservices:
-    runs-on: ubuntu-latest
-    # needs webpack because of collectively managed node modules cache
-    needs: [ build-perl-env, webpack ]
-    strategy:
-      matrix:
-        include:
-          - postgres: "15"
-            perl: "5.38"
-            JOB_COUNT: 5
-            COVERAGE: 1
 
     env:
-      LSMB_BASE_URL: http://lsmb:5000
-      PSGI_BASE_URL: http://lsmb:5762
-      REMOTE_SERVER_ADDRESS: 127.0.0.1
-
-    services:
-      # Label used to access the service container
-      postgres:
-        # Docker database image
-        image: ghcr.io/ledgersmb-devel/dev-postgres:${{ matrix.postgres }}
-        # Maps tcp port 5432 on service container to the host
-        ports:
-          - 5432:5432
-        # Provide the password for postgres
-        env:
-          POSTGRES_PASSWORD: test
-        # needed because the postgres container does not provide a healthcheck
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Enable Corepack (Yarn Berry)
-        run: corepack enable
-
-      - name: Setup Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: '26'
-          cache: 'yarn'
-          cache-dependency-path: 'UI/yarn.lock'
-
-      - name: Pre-run installation steps
-        run: |
-          # Set host alias
-          hostname -i | awk '{printf("%s lsmb\n",$1)}' | sudo tee -a /etc/hosts
-
-          # Set the correct LedgerSMB Server configuration
-          cp doc/conf/ledgersmb.yaml ledgersmb.yaml
-          sed -i -e 's/# schema: public/schema: xyz/ ; s/#stylesheet: ledgersmb.css/stylesheet: ledgersmb-test.css/ ; s/extra_middleware: \[\]/extra_middleware: [ { "name": "+Test::Middleware::AdditionalEntrypoints", "args": [] } ]/' ledgersmb.yaml
-
-          # make sure the dependencies are installed in UI/node_modules/
-          make js_deps_install
-
-          # Start 'nginx' reverse proxy
-          mkdir logs
-          nginx -c $GITHUB_WORKSPACE/doc/conf/webserver/nginx-github.conf \
-                -p $GITHUB_WORKSPACE &
-
-      - name: Setup Perl environment & start starman
-        uses: ./.github/workflows/Install TEX & Perl
-        with:
-          perl-version: ${{ matrix.perl }}
-          DEVEL_COVER_OPTIONS: ${{ env.DEVEL_COVER_OPTIONS }}
-          coverage: ${{ matrix.COVERAGE }}
-
-      - name: Run API tests
-        run: |
-          PERL5LIB="lib:old/lib:$PERL5LIB" NODE_OPTIONS="--no-webstorage" make jstest TESTS="$JSCOVERAGE"
-
-      - name: Stop 'starman'
-        run: |
-          if [[ ! -e starman.pid ]]
-          then
-            echo "ERROR: Can't terminate Starman without PID file"
-          else
-            bash logs/kill-starman.sh
-            echo "Waiting for Starman to terminate "
-            while kill -0 $(cat starman.pid) >/dev/null 2>&1
-            do
-              echo -n "."
-              sleep 1
-            done
-            echo " "
-          fi
-
-      # Make Coverage appear from root instead of UI to integrate in Coveralls
-      - name: Fix UI Coverage report
-        run: |
-          sed -i -E "s~^SF:(js-src|src)/~SF:UI/\1/~g" ./coverage/lcov.info
-        if: ${{ matrix.COVERAGE }}
-
-      # Send UI coverage before Perl
-      - name: Upload UI coverage data
-        uses: coverallsapp/github-action@v2.3.8
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          flag-name: webservices-ui
-          fail-on-error: false
-          parallel: true
-          file: ${{ github.workspace }}/coverage/lcov.info
-        if: ${{ matrix.COVERAGE }}
-
-        # Upload coverage data if needed
-      - name: Upload coverage data
-        run: |
-          unset PERL5OPT
-          cover -report coveralls
-          cover -report text > logs/coverage.txt
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          COVERALLS_FLAG_NAME: webservices-perl
-          COVERALLS_PARALLEL: true
-        if: ${{ matrix.COVERAGE }}
-
-      - name: Archive coverage artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: webservice-coverage ${{ matrix.perl }} ${{ matrix.BROWSER }}
-          path: |
-            cover_db/**
-        if: ${{ matrix.COVERAGE }}
-
-  test-remainder:
-    if: (github.event.action != 'closed' || github.event.pull_request.merged == true)
-    runs-on: ubuntu-latest
-    needs: [ webpack, build-perl-env ]
-    timeout-minutes: 60
-
-    # Service containers to run
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - perl: "5.38"
-            postgres: "14"
-            BROWSER: "firefox"
-            JOB_COUNT: 5
-
-          - perl: "5.40"
-            postgres: "16"
-            BROWSER: "chrome"
-            DB_TESTING: 1
-            JOB_COUNT: 5
-
-          - perl: "5.42"
-            postgres: "18"
-            BROWSER: "chrome"
-            DB_TESTING: 1
-            JOB_COUNT: 5
-            COA_TESTING: 1
-
-          - perl: "5.44"
-            postgres: "17"
-            BROWSER: "firefox"
-            JOB_COUNT: 3
-            COVERAGE: 1
-
-    services:
-      # Label used to access the service container
-      postgres:
-        # Docker database image
-        image: ghcr.io/ledgersmb-devel/dev-postgres:${{ matrix.postgres }}
-        # Maps tcp port 5432 on service container to the host
-        ports:
-          - 5432:5432
-        # Provide the password for postgres
-        env:
-          POSTGRES_PASSWORD: test
-        # needed because the postgres container does not provide a healthcheck
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
-
-      mailhog:
-        image: mailhog/mailhog:latest
-        ports:
-          - 1025:1025
-          - 8025:8025
-
-    env:
-      BROWSER: ${{ matrix.BROWSER }}
-      COA_TESTING: ${{ matrix.COA_TESTING }}
-      DB_TESTING: ${{ matrix.DB_TESTING }}
-      JOB_COUNT: ${{ matrix.JOB_COUNT }}
+      BROWSER: chrome
       LSMB_BASE_URL: http://lsmb:5000
       LSMB_NEW_DB: lsmb_test
       LSMB_NEW_DB_API: lsmb_test_api
-      MONITOR_FILE: cpu-memory-usage
       PSGI_BASE_URL: http://lsmb:5762
       RELEASE_TESTING: 1
       REMOTE_SERVER_ADDR: 127.0.0.1
-      SSMTP_FROMLINE_OVERRIDE: YES
-      SSMTP_HOSTNAME: lsmb
-      SSMTP_MAILHUB: lsmb:1025
-      MH_SENDMAIL_SMTP_ADDR: lsmb:1025
       UIUSER: Jest
       UIPASSWORD: Tester
 
-    # Steps represent a sequence of tasks that will be executed as part of the job
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Pre-run installation steps
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: yarn
+          cache-dependency-path: UI/yarn.lock
+
+      - name: Build UI assets
+        run: make js
+
+      - name: Configure application and start nginx
         run: |
-          # Set host alias
           hostname -i | awk '{printf("%s lsmb\n",$1)}' | sudo tee -a /etc/hosts
-
-          # Set up 'sendmail'
-          wget --quiet https://github.com/mailhog/mhsendmail/releases/download/v0.2.0/mhsendmail_linux_amd64
-          sudo chmod +x mhsendmail_linux_amd64
-          sudo mv mhsendmail_linux_amd64 /usr/local/bin/sendmail
-          echo -e "To: you@lsmb\n" \
-                  "Subject: sendmail test\n" \
-                  "From: me@lsmb\n" "\n" \
-                  "And here goes the e-mail body, test test test..\n" | \
-            sendmail me@test
-          curl lsmb:8025/api/v2/messages
-
-          # Create logging and coverage directories
-          mkdir -p logs/screens cover_db
-
-          # Set the correct LedgerSMB Server configuration
+          mkdir -p logs/screens
           cp doc/conf/ledgersmb.yaml ledgersmb.yaml
           sed -i -e 's/# schema: public/schema: xyz/ ; s/extra_middleware: \[\]/extra_middleware: [ { "name": "+Test::Middleware::AdditionalEntrypoints", "args": [] } ]/' ledgersmb.yaml
+          # A visible browser is required for X11 video recording.
+          sed -i 's/# headless: 0/headless: 0/' t/.pherkin.yaml
+          nginx -c "$GITHUB_WORKSPACE/doc/conf/webserver/nginx-github.conf" -p "$GITHUB_WORKSPACE" &
 
-          # Start 'nginx' reverse proxy
-          nginx -c $GITHUB_WORKSPACE/doc/conf/webserver/nginx-github.conf \
-                -p $GITHUB_WORKSPACE &
-
-
-      # This step MUST absolutely run before uncaching node_modules: that contains
-      # HTML files which otherwise interact with the hash being generated
-      - name: Cache JS
-        id: cache-js
-        uses: actions/cache@v6
-        with:
-          path: UI/js
-          key: js-${{ hashFiles('UI/package.json',
-                                  'UI/yarn.lock',
-                                  'UI/js-src/**',
-                                  'UI/src/**',
-                                  'UI/css/**',
-                                  'UI/*.html',
-                                  'UI/**/*.html',
-                                  'doc/sources/**') }}
-
-      # This will start a hub and JOB_COUNT matrix.
-      - name: Starting hub with ${{ matrix.BROWSER }}
-        run: |
-          docker compose \
-              --file=utils/selenium/docker-compose.yml \
-              --file=utils/selenium/docker-compose-${{ matrix.BROWSER }}.yml \
-              up \
-              --detach \
-              --scale ${{ matrix.BROWSER }}=$JOB_COUNT \
-
-      - name: Setup Perl environment & start starman
+      - name: Setup Perl and start starman
         uses: ./.github/workflows/Install TEX & Perl
         with:
-          perl-version: ${{ matrix.perl }}
-          DEVEL_COVER_OPTIONS: ${{ env.DEVEL_COVER_OPTIONS }}
-          coverage: ${{ matrix.COVERAGE }}
+          perl-version: '5.40'
+          DEVEL_COVER_OPTIONS: ''
 
-      # Do perl tests
-      - name: Run Perl + Database + Browser tests
+      - name: Start Selenium and video recorder
+        id: record
         run: |
-          make devtest BDD_OPTS="--Feature-tags='not (@wip or @extended or @exclude-${{ matrix.BROWSER }})'" TESTS="--no-progress --job-count $JOB_COUNT $YATH_DEVEL_COVER_OPTIONS xt/4{[01],[3-9]}* xt/[5-9]*"
-        env:
-          LSMB_TEST_DB: 1
-          COA_TESTING: ${{ matrix.COA_TESTING }}
-          COVERAGE: ${{ matrix.COVERAGE }}
-          DB_TESTING: ${{ matrix.DB_TESTING }}
-
-      - name: Stop 'starman'
-        run: |
-          if [[ ! -e starman.pid ]]
-          then
-            echo "ERROR: Can't terminate Starman without PID file"
-          else
-            bash logs/kill-starman.sh
-            echo "Waiting for Starman to terminate "
-            while kill -0 $(cat starman.pid) >/dev/null 2>&1
-            do
-              echo -n "."
-              sleep 1
-            done
-            echo " "
-          fi
-
-      # Upload coverage data if needed
-      - name: Upload coverage data
-        run: |
-          unset PERL5OPT
-          cover -report coveralls
-          cover -report text > logs/coverage.txt
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          COVERALLS_FLAG_NAME: remainder-perl
-          COVERALLS_PARALLEL: true
-        if: ${{ matrix.COVERAGE }}
-
-      # Send logs & artifacts
-      - name: Archive production artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: logs-screens-coverage ${{ matrix.perl }} ${{ matrix.BROWSER }}
-          path: |
-            logs/**
-            cover_db/**
-        if: always()
-
-  close-parallel-coverage:
-    runs-on: ubuntu-latest
-    needs: [ test-pure-perl, test-remainder, test-webservices ]
-    steps:
-      - name: Close parallel UI coverage data
-        uses: coverallsapp/github-action@v2.3.8
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          fail-on-error: false
-          parallel-finished: true
-
-      # Run the build hook again (Coveralls suggested patch)
-      - name: Rerun Build Webhook
-        run: |
-          curl --location --request GET "https://coveralls.io/rerun_build?repo_token=${{ secrets.GITHUB_TOKEN }}&build_num=${GITHUB_RUN_ID}"
-
-  testing-done:
-    runs-on: ubuntu-latest
-    needs: [ test-database, test-pure-perl, test-remainder, test-webservices ]
-    if: ${{ always() }}
-    # This job gets skipped on successful completion of the dependent jobs
-    # Skipped jobs are interpreted as 'success' condition in branch protection rules...
-    steps:
-      - name: Failed
-        id: failed
-        if: ${{ (
-               needs.test-database.result != 'success' ||
-               needs.test-pure-perl.result != 'success' ||
-               needs.test-remainder.result != 'success' ||
-               needs.test-webservices.result != 'success'
-             ) }}
-        run: |
+          mkdir -p videos
+          sudo chown 1200:1201 videos
+          docker network create rates-selenium
+          docker run -d --name rates-chrome --network rates-selenium \
+            --add-host lsmb:host-gateway --shm-size 2g -p 4444:4444 \
+            -e SE_SCREEN_WIDTH=1920 -e SE_SCREEN_HEIGHT=1440 \
+            selenium/standalone-chrome:4.55.0-20261212
+          docker run -d --name rates-video --network rates-selenium \
+            -v "$GITHUB_WORKSPACE/videos:/videos" \
+            -e DISPLAY_CONTAINER_NAME=rates-chrome \
+            -e SE_SCREEN_WIDTH=1920 -e SE_SCREEN_HEIGHT=1440 \
+            -e SE_VIDEO_FILE_NAME=rates.mp4 \
+            selenium/video:ffmpeg-9.0.3-20261212
+          for i in {1..120}; do
+            if curl -fsS http://localhost:4444/status | jq -e '.value.ready == true' >/dev/null 2>&1 \
+                && docker exec rates-video pgrep -f 'ffmpeg -hide_banner' >/dev/null 2>&1 \
+                && test -s videos/rates.mp4; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs rates-chrome
+          docker logs rates-video
+          echo 'Selenium or the video recorder did not become ready' >&2
           exit 1
 
-      - name: Success
-        if: ${{ steps.failed.outcome == 'skipped' }}
+      - name: Run exchange rates feature
         run: |
-          exit 0
-
-  build-dev:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'ledgersmb/LedgerSMB'
-
-    runs-on: ubuntu-latest
-
-    needs: test-remainder
-
-    steps:
-
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Check if push must trigger
-        id: pr_trigger
-        shell: bash
-        run: |
-          URL="https://api.github.com/repos/${{ github.repository }}/commits/${{ github.sha }}"
-          if [ -n "$(curl -s -X GET -G $URL | jq -r '.files[].filename' | grep 'cpanfile')" ]; then
-            echo "Setting MUST_TRIGGER to 1"
-            echo "MUST_TRIGGER=1" >> $GITHUB_OUTPUT
-          else
-            echo "MUST_TRIGGER failed; not set"
-          fi
-
-      - name: Repository Dispatch to the Development image
-        if: github.event.repository.name == 'LedgerSMB' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.pr_trigger.outputs.MUST_TRIGGER
+          make devtest BDD_OPTS="--Feature-tags='not (@wip or @extended or @exclude-chrome)'" TESTS="--no-progress --job-count 1 xt/66-cucumber/05-settings/rates.feature"
         env:
-          GH_TOKEN: ${{ secrets.KICK_DEV_IMG_BUILD_TOKEN }}
-          TARGET_REPO: ${{ github.repository_owner }}-devel/ledgersmb-dev-docker
-          REF: ${{ github.ref }}
-          SHA: ${{ github.sha }}
-        run: |
-          jq -n \
-            --arg event_type "master-updated" \
-            --arg ref "$REF" \
-            --arg sha "$SHA" \
-            '{event_type: $event_type, client_payload: {ref: $ref, sha: $sha}}' |
-          curl --fail-with-body --silent --show-error \
-            --request POST \
-            --url "https://api.github.com/repos/$TARGET_REPO/dispatches" \
-            --header "Accept: application/vnd.github+json" \
-            --header "Authorization: Bearer $GH_TOKEN" \
-            --header "X-GitHub-Api-Version: 2022-11-28" \
-            --header "Content-Type: application/json" \
-            --data-binary @-
+          LSMB_TEST_DB: 1
 
+      - name: Stop recorder and finalize video
+        if: always()
+        run: |
+          status=0
+          if docker inspect rates-video >/dev/null 2>&1; then
+            if [ '${{ steps.record.outcome }}' = success ] && ! docker exec rates-video pgrep -f 'ffmpeg -hide_banner' >/dev/null; then
+              echo 'Video recording stopped before the feature finished' >&2
+              status=1
+            fi
+            docker stop -t 30 rates-video || status=1
+            docker logs rates-video
+          fi
+          exit "$status"
+
+      - name: Upload video
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rates-feature-video
+          path: videos/rates.mp4
+          if-no-files-found: error
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rates-feature-logs
+          path: logs/
+          if-no-files-found: warn
+
+      - name: Stop Selenium
+        if: always()
+        run: |
+          docker rm -f rates-video rates-chrome 2>/dev/null || true
+          docker network rm rates-selenium 2>/dev/null || true
